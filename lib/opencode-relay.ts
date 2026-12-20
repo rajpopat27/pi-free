@@ -24,7 +24,8 @@ import { createLogger } from "./logger.ts";
 const _logger = createLogger("opencode-relay");
 
 /** Only these path roots may be relayed. Gates fail closed (PRINCIPLES #8). */
-export const OPENCODE_RELAY_PATH_RE = /^\/(zen|inference)\/v1(\/|$)/u;
+export const OPENCODE_RELAY_PATH_RE =
+	/^\/(?:zen|inference(?:\/(?:openai|anthropic|google|xai))?)\/v1(?:\/|$)/u;
 
 interface BunLookup {
 	env?: NodeJS.ProcessEnv;
@@ -375,7 +376,7 @@ class Relay implements OpenCodeRelay {
  */
 export const OPENCODE_RELAY_SCRIPT = `
 const UP = (process.env.PI_FREE_OPENCODE_RELAY_UPSTREAM || "https://opencode.ai").replace(/\\/+$/, "");
-const ALLOW = /^\\/(zen|inference)\\/v1(\\/|$)/;
+const ALLOW = ${OPENCODE_RELAY_PATH_RE};
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,

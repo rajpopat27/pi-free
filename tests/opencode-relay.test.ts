@@ -151,6 +151,16 @@ describe("opencode-relay URL mapping", () => {
 		);
 	});
 
+	it.each(["openai", "anthropic", "google", "xai"])(
+		"maps the %s inference endpoint without rewriting its protocol path",
+		(protocol) => {
+			const path = `/inference/${protocol}/v1`;
+			expect(getOpenCodeRelayBaseUrl(`https://opencode.ai${path}`, PORT)).toBe(
+				`http://127.0.0.1:${PORT}${path}`,
+			);
+		},
+	);
+
 	it("never maps the Go lane or foreign hosts through the relay", () => {
 		// The Go keyed lane must never traverse the anonymous relay: it has its
 		// own credential and needs no TLS fingerprint help.
@@ -175,6 +185,10 @@ describe("opencode-relay URL mapping", () => {
 		);
 		expect(OPENCODE_RELAY_PATH_RE.test("/v1/chat/completions")).toBe(false);
 		expect(OPENCODE_RELAY_PATH_RE.test("/inference/v2/x")).toBe(false);
+		expect(OPENCODE_RELAY_PATH_RE.test("/inference/go/openai/v1/x")).toBe(
+			false,
+		);
+		expect(OPENCODE_RELAY_PATH_RE.test("/inference/unknown/v1/x")).toBe(false);
 	});
 });
 
@@ -909,18 +923,22 @@ describeBun("opencode-relay passthrough (real bun)", () => {
 
 	it("rejects non-allowlisted paths at the relay (fail-closed gate)", async () => {
 		const port = await relay!.ready(8000);
-		const res = await fetch(`http://127.0.0.1:${port}/admin/secret`, {
-			method: "POST",
-			body: "x",
-		});
-		expect(res.status).toBe(404);
+		for (const path of ["/admin/secret", "/inference/go/openai/v1/models"]) {
+			const res = await fetch(`http://127.0.0.1:${port}${path}`, {
+				method: "POST",
+				body: "x",
+			});
+			expect(res.status).toBe(404);
+		}
 	}, 10_000);
 
-	// named recurrence: this asserts that #613's /inference route still passes
-	// through the relay untouched — a regression here would strand free turns.
-	it("relays both /zen/v1 and /inference/v1 roots", async () => {
+	it("relays both flat and protocol-specific free endpoint paths", async () => {
 		const port = await relay!.ready(8000);
-		for (const path of ["/zen/v1/models", "/inference/v1/models"]) {
+		for (const path of [
+			"/zen/v1/models",
+			"/inference/v1/models",
+			"/inference/openai/v1/models",
+		]) {
 			const res = await fetch(`http://127.0.0.1:${port}${path}`, {
 				method: "GET",
 			});

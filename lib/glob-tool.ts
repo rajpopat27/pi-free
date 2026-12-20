@@ -18,9 +18,12 @@
  *
  * The host package is imported lazily: `@earendil-works/pi-coding-agent` is an
  * optional host-provided peer (#447), so pi-free must not require it at module
- * load. A production-shaped tree without it still loads; the tool simply is not
- * registered there. In a real Pi host the package is always present.
+ * load. If Pi installed the extension in a separate npm tree, resolve the
+ * public export from the running Pi CLI instead of requiring a second copy.
  */
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import type {
 	ExtensionAPI,
 	FindToolOptions,
@@ -58,13 +61,51 @@ interface HostFindModule {
 	) => ToolDefinition;
 }
 
+/** Locate the public ESM export of the package whose declared bin is running. */
+function resolveRunningPiExport(): string | undefined {
+	const entryPath = process.argv[1];
+	// A standalone Bun binary can expose the first user argument as argv[1].
+	if (process.versions.bun || !entryPath || !isAbsolute(entryPath)) return;
+	const entry = realpathSync(entryPath);
+	let root = dirname(entry);
+	while (!existsSync(join(root, "package.json"))) {
+		const parent = dirname(root);
+		if (parent === root) return;
+		root = parent;
+	}
+	const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as {
+		name?: string;
+		bin?: { pi?: string };
+		exports?: { "."?: string | { import?: string } };
+	};
+	if (pkg.name !== "@earendil-works/pi-coding-agent" || !pkg.bin?.pi) return;
+	if (realpathSync(resolve(root, pkg.bin.pi)) !== entry) return;
+	const mainExport = pkg.exports?.["."];
+	const target =
+		typeof mainExport === "string" ? mainExport : mainExport?.import;
+	if (!target?.startsWith("./")) return;
+	const path = realpathSync(resolve(root, target));
+	const rel = relative(root, path);
+	if (isAbsolute(rel) || rel === ".." || rel.startsWith(`..${sep}`)) return;
+	return pathToFileURL(path).href;
+}
+
 /** Lazily load the host package; `undefined` when the host does not provide it. */
 async function loadHostFindModule(): Promise<HostFindModule | undefined> {
 	try {
-		return (await import("@earendil-works/pi-coding-agent")) as HostFindModule;
+		const host =
+			(await import("@earendil-works/pi-coding-agent")) as HostFindModule;
+		if (host.createFindToolDefinition) return host;
 	} catch {
-		return undefined;
+		// A npm-installed extension need not share the running Pi's node_modules.
 	}
+	try {
+		const hostExport = resolveRunningPiExport();
+		if (hostExport) return (await import(hostExport)) as HostFindModule;
+	} catch {
+		// Keep startup available on hosts without a resolvable finder export.
+	}
+	return undefined;
 }
 
 /**

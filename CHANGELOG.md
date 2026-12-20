@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **OpenCode free protocol paths use the Bun relay** — protocol-specific `/inference/<protocol>/v1` URLs from the model catalog no longer fall through to a direct request. The parent and child share an allowlist; Go and arbitrary paths are still excluded.
+- **OpenCode's `glob` alias works with separately installed Pi** — if the extension cannot resolve Pi's optional peer, it loads the public finder export from the package that owns the running Pi CLI (including Homebrew installs).
+
 ## [2.10.0] - 2026-12-14
 
 ### Added

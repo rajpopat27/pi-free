@@ -9,8 +9,12 @@
  * The find backend is stubbed via `FindOperations`, so the suite runs on any OS
  * with no `fd`/`rg` installed.
  */
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { buildSync } from "esbuild";
 import { describe, expect, it } from "vitest";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -38,6 +42,57 @@ function fakePi(): ExtensionAPI & CapturedPi {
 const FAKE_CWD = join(tmpdir(), "pi-free-glob-tool-test");
 
 describe("registerGlobTool", () => {
+	it("uses the running Pi CLI's finder when the host peer is not visible to the extension", async () => {
+		const root = new URL(
+			"../node_modules/@earendil-works/pi-coding-agent/",
+			import.meta.url,
+		);
+		const manifest = JSON.parse(
+			readFileSync(new URL("package.json", root), "utf8"),
+		) as {
+			bin: { pi: string };
+		};
+		const temp = mkdtempSync(join(tmpdir(), "pi-free-detached-glob-"));
+		try {
+			const bundle = join(temp, "glob-tool.mjs");
+			buildSync({
+				entryPoints: [
+					fileURLToPath(new URL("../lib/glob-tool.ts", import.meta.url)),
+				],
+				bundle: true,
+				platform: "node",
+				format: "esm",
+				external: ["@earendil-works/pi-coding-agent"],
+				outfile: bundle,
+			});
+			const run = (entry: string) =>
+				execFileSync(
+					process.execPath,
+					[
+						"--input-type=module",
+						"-e",
+						`
+					const {registerGlobTool} = await import(process.argv[2]);
+					const tools = [];
+					await registerGlobTool({registerTool: (tool) => tools.push(tool.name)}, process.cwd());
+					console.log(JSON.stringify(tools));
+				`,
+						"--",
+						entry,
+						pathToFileURL(bundle).href,
+					],
+					{ encoding: "utf8", timeout: 8000 },
+				).trim();
+			expect(run(fileURLToPath(new URL(manifest.bin.pi, root)))).toBe(
+				'["glob"]',
+			);
+			// A standalone script in the detached tree is not the Pi CLI.
+			expect(run(bundle)).toBe("[]");
+		} finally {
+			rmSync(temp, { recursive: true, force: true });
+		}
+	});
+
 	it("registers find's definition under the name glob", async () => {
 		const pi = fakePi();
 		await registerGlobTool(pi, FAKE_CWD, {
